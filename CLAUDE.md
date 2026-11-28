@@ -5,7 +5,7 @@
 ## 構成
 
 - ブラウザ版はビルド不要の静的ファイル（`index.html`、`app.js`、`render.js`、`prompts.js`、`config.js`、`sample.js`）。GitHub Pages でそのまま公開する。
-- 外部の読み込みは CDN の js-yaml と JSZip、Google Fonts だけ。サーバーや API キーをレポジトリに置かない。
+- 外部の読み込みは CDN の js-yaml と JSZip、Google Fonts と、事実カードの工程で公開中の事実票（`config.js` の `sourceRaw`：raw.githubusercontent.com の hm-cmed/cleanroom-facts）を読むことだけ。サーバーや API キーをレポジトリに置かない。
 - `local/` は自分のパソコンで動画を一括作成する Python（Pillow・ffmpeg）。スタジオで書き出した `cards.json` と `scripts/*.json` を読む。
 - `agent-kit/` はコード生成AIに渡して、利用者のパソコンに制作パイプラインを実装させるキット。中の作業ルールは `agent-kit/AGENTS.md`。
 

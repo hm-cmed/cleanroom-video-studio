@@ -67,7 +67,7 @@ python tools/fetch_facts.py --list-domains           # 領域の一覧（消化�
 python tools/fetch_facts.py GD --grep 機能性ディスペプシア
 ```
 
-取得したカードには監修状況が付き、監修前のカードには警告が表示されます。2026年11月1日時点で、専門家の監修済み（`verified_expert`）のカードは0件です。詳しくは [docs/FACT_CARDS.md](docs/FACT_CARDS.md)。
+取得したカードには監修状況が付き、監修前のカードには警告が表示されます。2026年11月28日時点で、専門家の監修済み（`verified_expert`）のカードは0件です。詳しくは [docs/FACT_CARDS.md](docs/FACT_CARDS.md)。
 
 ## フォルダ
 

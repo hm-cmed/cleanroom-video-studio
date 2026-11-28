@@ -5,10 +5,12 @@
  */
 window.CRVS_CONFIG = {
   appName: "クリーンルーム動画スタジオ",
-  version: "1.2.0",
+  version: "1.3.0",
   developer: "三原 弘（札幌医科大学 医療人育成センター）",
   repository: "https://github.com/hm-cmed/cleanroom-video-studio",
   sourceRepository: "https://github.com/hm-cmed/cleanroom-facts",
+  // 公開中の事実票を画面から直接読むときの場所（raw.githubusercontent.com は GitHub Pages から読める）
+  sourceRaw: "https://raw.githubusercontent.com/hm-cmed/cleanroom-facts/main",
   grants: [
     {
       funder: "公益財団法人 中山隼雄科学技術文化財団",

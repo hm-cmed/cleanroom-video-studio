@@ -97,6 +97,66 @@
   const cardMap = () => Object.fromEntries(S.cards.map((c) => [c.id, c]));
   const toHalf = (s) => String(s).replace(/[０-９．]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
 
+  /* ---------- 公開中の事実票（cleanroom-facts）を直接読む ---------- */
+  const FACTS = { domains: null, files: {}, hits: [], note: "" };
+  const FACT_STATUS = { verified_expert: ["ok", "専門家の監修済み"], verified_sources: ["warn", "出典照合のみ・監修前"], draft: ["warn", "下書き・監修前"] };
+  async function factsGet(path) {
+    const r = await fetch(CFG.sourceRaw + "/" + path, { cache: "no-cache" });
+    if (!r.ok) throw new Error("事実票を読めませんでした（" + r.status + "）。時間をおいて試すか、「AI に調査を頼む」を使ってください。");
+    if (!window.jsyaml) throw new Error("YAML を読む部品を読み込めませんでした。インターネットにつながる環境で開いてください。");
+    return window.jsyaml.load(await r.text());
+  }
+  async function factsDomains() {
+    if (FACTS.domains) return FACTS.domains;
+    const d = await factsGet("data/domains.yaml");
+    FACTS.domains = (Array.isArray(d) ? d : []).filter((x) => x && /^[A-Z]{2,4}$/.test(x.prefix || ""));
+    return FACTS.domains;
+  }
+  async function factsFile(prefix) {
+    if (!FACTS.files[prefix]) { const d = await factsGet("data/facts/" + prefix + ".yaml"); FACTS.files[prefix] = sanitize({ cards: Array.isArray(d) ? d : [] }).cards; }
+    return FACTS.files[prefix];
+  }
+  async function factsSearch() {
+    const doms = await factsDomains();
+    const p = S.ui.factsPrefix || "";
+    const q = (S.ui.factsQ || "").toLowerCase().split(/[\s　、,]+/).filter(Boolean);
+    if (!p && !q.length) throw new Error("領域を選ぶか、探す言葉を入れてください。");
+    const list = p ? [p] : doms.map((d) => d.prefix);
+    const all = [];
+    for (let i = 0; i < list.length; i += 8) {
+      const part = await Promise.all(list.slice(i, i + 8).map((x) => factsFile(x).catch(() => [])));
+      part.forEach((cs) => all.push(...cs));
+    }
+    const text = (c) => { const a = c.assertion || {}; return [c.id, c.subdomain, a.plain_statement_ja, a.common_misconception, JSON.stringify(a.condition || "")].join(" ").toLowerCase(); };
+    FACTS.hits = all.filter((c) => c && c.id && (c.publication_info || {}).status !== "retired")
+      .filter((c) => !S.ui.factsExpert || (c.publication_info || {}).status === "verified_expert")
+      .filter((c) => q.every((w) => text(c).includes(w)));
+    FACTS.note = (p ? p : "すべての領域") + (q.length ? "・「" + q.join(" ") + "」" : "") + "：" + FACTS.hits.length + "件";
+  }
+  function factsTab() {
+    const doms = FACTS.domains;
+    const have = new Set(S.cards.map((c) => c.id));
+    const shown = FACTS.hits.slice(0, 200);
+    return `
+      <div class="note warn"><b>公開中の事実票の多くは、専門家（専門医等）の監修を受けていません。</b>
+        取り込んだカードの監修状況は、表の「監修」の欄で確かめられます。医学的内容を含む動画は、必ず専門家が監修したうえで制作・配信してください。</div>
+      <p style="max-width:72ch"><a href="${esc(CFG.sourceRepository)}" target="_blank" rel="noopener">cleanroom-facts</a> で公開している事実票（著作権で保護される表現を含まない事実と、その出典の記録）を探して、そのまま取り込めます。カードの文や数値は書き換えずに取り込みます。見つからないテーマは「AI に調査を頼む」で新しく作ります。</p>
+      ${doms ? `
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+        <label class="f" style="min-width:16em">領域<select id="facts-prefix"><option value="">すべての領域（時間がかかります）</option>${doms.map((d) => `<option value="${esc(d.prefix)}" ${S.ui.factsPrefix === d.prefix ? "selected" : ""}>${esc(d.field || "")}／${esc(d.name || "")}（${esc(d.prefix)}）</option>`).join("")}</select></label>
+        <label class="f" style="flex:1;min-width:14em">探す言葉<span class="h">空白で区切ると「すべてを含む」で探します。例：熱中症、過敏性腸症候群 Rome</span><input id="facts-q" type="text" value="${esc(S.ui.factsQ || "")}"></label>
+        <label style="display:flex;gap:6px;align-items:center"><input id="facts-expert" type="checkbox" ${S.ui.factsExpert ? "checked" : ""}>専門家の監修済みだけ</label>
+        <button class="b primary" data-act="facts-search" type="button">探す</button>
+      </div>` : `<div class="row"><button class="b primary" data-act="facts-domains" type="button">事実票の領域の一覧を読み込む</button></div>`}
+      ${FACTS.note ? `<p class="muted">${esc(FACTS.note)}${FACTS.hits.length > shown.length ? "（最初の" + shown.length + "件を表示。言葉を足して絞ってください）" : ""}</p>` : ""}
+      ${shown.length ? `
+      <div class="tablewrap"><table><thead><tr><th><input type="checkbox" data-act="facts-all" aria-label="すべて選ぶ"></th><th>ID</th><th>監修</th><th>主張文</th><th>出典</th></tr></thead><tbody>
+        ${shown.map((c) => { const st = (c.publication_info || {}).status || "draft", s = FACT_STATUS[st] || ["warn", st]; const a = c.assertion || {}, pv = c.provenance || {};
+          return `<tr><td><input type="checkbox" class="facts-pick" value="${esc(c.id)}" aria-label="${esc(c.id)} を選ぶ"></td><td class="mono">${esc(c.id)}${have.has(c.id) ? '<br><span class="chip info">取り込み済み</span>' : ""}</td><td><span class="chip ${s[0]}">${esc(s[1])}</span></td><td>${esc(a.plain_statement_ja || "")}</td><td style="font-size:.85rem">${esc(pv.source || "")}</td></tr>`; }).join("")}
+      </tbody></table></div>
+      <div class="row"><button class="b primary" data-act="facts-add" type="button">選んだカードを加える（同じIDは置き換え）</button></div>` : ""}`;
+  }
+
   /* ---------- 事実カードの読み込みと点検 ---------- */
   function parseCards(text) {
     text = String(text || "").trim(); if (!text) throw new Error("貼り付けた内容が空です。");
@@ -384,18 +444,20 @@
         <td><button class="b small" data-act="del-card" data-id="${esc(c.id)}" type="button">削除</button></td></tr>`;
     }).join("");
     const errN = S.cards.filter((c) => cardIssues(c, ids).e.length).length;
-    const tab = S.ui.cardsTab || "ai";
+    const tab = S.ui.cardsTab || "facts";
     return `
   <section class="panel">
     <h2>事実カード</h2>
     <p class="lead">動画の根拠になる「事実の札」です（マニュアルの段階2〜5、様式1）。1枚に1つの命題を、元の文章を写さず中立的な短い文で書き、出典・利用根拠・確認者を記録します。</p>
     <div class="note warn"><b>AI に資料を読ませるときの注意</b><br>有料の論文・書籍・出版社の PDF などの全文を、許諾なく AI に入力して要約させることは、著作権法第30条の4の対象にならず、許諾などの根拠が必要になります。オープンライセンス（CC BY など）の資料や公的資料を優先し、判断できないものは入力しないでください。患者情報・個人情報・試験問題も入力しません。</div>
     <div class="tabs" role="tablist">
-      ${[["ai", "AI に調査を頼む"], ["paste", "貼り付け・ファイル"], ["sample", "見本"]].map(([k, t]) => `<button role="tab" type="button" data-act="cards-tab" data-tab="${k}" aria-selected="${tab === k}">${t}</button>`).join("")}
+      ${[["facts", "公開中の事実票から選ぶ"], ["ai", "AI に調査を頼む"], ["paste", "貼り付け・ファイル"], ["sample", "見本"]].map(([k, t]) => `<button role="tab" type="button" data-act="cards-tab" data-tab="${k}" aria-selected="${tab === k}">${t}</button>`).join("")}
     </div>
+    ${tab === "facts" ? factsTab() : ""}
     ${tab === "ai" ? `
       <ol style="margin:0;padding-left:1.4em;max-width:72ch">
-        <li>下の依頼文をコピーし、ウェブ検索ができるチャットAI（Claude、ChatGPT、Gemini など）に貼り付けて送ります。</li>
+        <li>まず「公開中の事実票から選ぶ」で、使えるカードがすでにないか確かめます（AI が GitHub を読めないこともあるため）。</li>
+        <li>下の依頼文をコピーし、ウェブ検索ができるチャットAI（Claude、ChatGPT、Gemini など）に貼り付けて送ります。依頼文には公開中の事実票の場所が入っていて、AI はまずそこを確かめ、足りない分だけ新しく作ります。</li>
         <li>返ってきた答えを全部コピーし、「貼り付け・ファイル」のタブに貼ります。</li>
         <li>自動の点検で「要修正」が出たら、AI に直すよう頼むか、手で直します。</li>
         <li>人が一次資料を開いて内容を確かめ、表の「確認者・確認日」を記入します。</li>
@@ -449,7 +511,7 @@
     return `<div class="prompt"><pre id="prompt-${key}">${esc(text)}</pre><div class="row"><button class="b primary small" data-act="copy" data-src="prompt-${key}" type="button">依頼文をコピー</button><span class="muted" style="font-size:.8rem">${text.length.toLocaleString()}字</span></div></div>`;
   }
   function projectForPrompt() {
-    return Object.assign({}, S.project, { sourceRepo: CFG.sourceRepository, repo: CFG.repository, ttsPlan: S.tts.mode === "google" ? "Google Cloud Text-to-Speech" : "" });
+    return Object.assign({}, S.project, { sourceRepo: CFG.sourceRepository, sourceRaw: CFG.sourceRaw, repo: CFG.repository, ttsPlan: S.tts.mode === "google" ? "Google Cloud Text-to-Speech" : "" });
   }
 
   /* 不合格の項目ごとの直し方（初心者向けの短い説明） */
@@ -761,8 +823,9 @@
     toast("見本を読み込みました（カード" + SAMPLE.cards.length + "件・2回分）"); render();
   }
 
-  function importCards(text, purpose) {
-    const cs = parseCards(text); const m = new Map(S.cards.map((c) => [c.id, c]));
+  function importCards(text, purpose) { addCards(parseCards(text), purpose); }
+  function addCards(cs, purpose) {
+    const m = new Map(S.cards.map((c) => [c.id, c]));
     cs.forEach((c) => { const old = m.get(c.id); if (old && old.verification && !c.verification) c.verification = old.verification; m.set(c.id, c); });
     S.cards = [...m.values()].sort((a, b) => a.id.localeCompare(b.id));
     logAI({ step: "事実カード", service: S.ui.aiService || "（未記入）", purpose: purpose || "事実カードの作成・取り込み", detail: cs.length + "件（" + cs.map((c) => c.id).slice(0, 5).join("、") + (cs.length > 5 ? "…" : "") + "）" });
@@ -894,6 +957,16 @@
       else if (act === "goto-script") { S.ui.scriptTab[b.dataset.ep] = "edit"; go("script"); }
       else if (act === "cards-tab") { S.ui.cardsTab = b.dataset.tab; render(); }
       else if (act === "cards-import") importCards($("#cards-paste").value);
+      else if (act === "facts-domains") { b.disabled = true; try { await factsDomains(); } finally { render(); } }
+      else if (act === "facts-search") { S.ui.factsPrefix = $("#facts-prefix").value; S.ui.factsQ = $("#facts-q").value.trim(); S.ui.factsExpert = $("#facts-expert").checked; b.disabled = true; b.textContent = "読み込み中…"; try { await factsSearch(); } finally { render(); } }
+      else if (act === "facts-all") { document.querySelectorAll(".facts-pick").forEach((x) => { x.checked = b.checked; }); }
+      else if (act === "facts-add") {
+        const ids = [...document.querySelectorAll(".facts-pick:checked")].map((x) => x.value);
+        if (!ids.length) { toast("加えるカードにチェックを入れてください"); return; }
+        const cs = FACTS.hits.filter((c) => ids.includes(c.id)).map((c) => JSON.parse(JSON.stringify(c)));
+        S.ui.aiService = "（公開中の事実票）";
+        addCards(cs, "公開中の事実票（" + CFG.sourceRepository + "）から取り込み");
+      }
       else if (act === "del-card") { S.cards = S.cards.filter((c) => c.id !== b.dataset.id); render(); }
       else if (act === "cards-export") download("cards.json", JSON.stringify(S.cards, null, 1), "application/json");
       else if (act === "auto-plan") { S.episodes = autoPlan(3); toast(S.episodes.length + "回に分けました"); render(); }
